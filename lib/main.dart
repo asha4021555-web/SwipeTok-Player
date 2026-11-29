@@ -62,6 +62,7 @@ class _VideoHomePageState extends State<VideoHomePage>
   bool _coverMode = false;
   bool _isPipMode = false;
   bool _holdSpeedActive = false;
+  bool _backgroundVideoPlayback = false;
 
   double _volume = 1.0;
   double _speed = 1.0;
@@ -121,6 +122,8 @@ class _VideoHomePageState extends State<VideoHomePage>
       _speed = _prefs!.getDouble('speed') ?? 1.0;
       _brightness = _prefs!.getDouble('brightness') ?? 1.0;
       _coverMode = _prefs!.getBool('coverMode') ?? false;
+      _backgroundVideoPlayback =
+          _prefs!.getBool('backgroundVideoPlayback') ?? false;
 
       await ScreenBrightness.instance
           .setApplicationScreenBrightness(_brightness);
@@ -416,7 +419,12 @@ class _VideoHomePageState extends State<VideoHomePage>
 
       _currentLocalFile = localFile;
 
-      final controller = VideoPlayerController.file(localFile);
+      final controller = VideoPlayerController.file(
+        localFile,
+        videoPlayerOptions: VideoPlayerOptions(
+          allowBackgroundPlayback: _backgroundVideoPlayback,
+        ),
+      );
       _controller = controller;
 
       await controller.initialize();
@@ -1065,6 +1073,26 @@ class _VideoHomePageState extends State<VideoHomePage>
                       style: TextStyle(color: Colors.white70),
                     ),
                     heading('الصوت والتشغيل'),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('استمرار تشغيل الفيديو عند إطفاء الشاشة'),
+                      subtitle: const Text('يستمر الصوت عند قفل الشاشة، والإعداد اختياري'),
+                      value: _backgroundVideoPlayback,
+                      onChanged: (v) async {
+                        final current = _controller;
+                        final wasPlaying = current?.value.isPlaying ?? false;
+                        final position = current?.value.position ?? Duration.zero;
+                        setSheetState(() => _backgroundVideoPlayback = v);
+                        await _prefs?.setBool('backgroundVideoPlayback', v);
+                        if (_videos.isNotEmpty) {
+                          await _openVideo(
+                            _currentIndex,
+                            resumeAt: position,
+                            autoplayAfterOpen: wasPlaying,
+                          );
+                        }
+                      },
+                    ),
                     sliderSetting(
                       'الصوت',
                       _volume,
@@ -1178,9 +1206,14 @@ class _VideoHomePageState extends State<VideoHomePage>
           controller.value.isInitialized &&
           controller.value.isPlaying;
 
-      _resumeAfterLifecycle = true;
-      // Persist the exact playback state before the engine is suspended.
+      // When enabled, video_player keeps its native player alive while
+      // the screen is off; do not pause or rebuild it on resume.
       _pendingLifecycleSave = _saveProgress();
+      if (_backgroundVideoPlayback && _wasPlayingBeforeBackground) {
+        return;
+      }
+
+      _resumeAfterLifecycle = true;
       if (_wasPlayingBeforeBackground) {
         controller?.pause();
       }
@@ -1582,7 +1615,8 @@ class MusicLibraryPage extends StatefulWidget {
   State<MusicLibraryPage> createState() => _MusicLibraryPageState();
 }
 
-class _MusicLibraryPageState extends State<MusicLibraryPage> {
+class _MusicLibraryPageState extends State<MusicLibraryPage>
+    with WidgetsBindingObserver {
   static const MethodChannel _musicChannel = MethodChannel('swipe_player/music');
   static const Set<String> _audioExtensions = {
     'mp3', 'm4a', 'aac', 'wav', 'ogg', 'flac', 'opus', 'amr', '3gp',
@@ -1596,17 +1630,57 @@ class _MusicLibraryPageState extends State<MusicLibraryPage> {
   File? _currentLocalFile;
   int _currentIndex = -1;
   bool _loading = true;
+  bool _backgroundMusicPlayback = false;
   String? _message;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _restoreMusicFolders();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if ((state == AppLifecycleState.paused ||
+            state == AppLifecycleState.detached) &&
+        !_backgroundMusicPlayback) {
+      _player.pause();
+    }
+  }
+
+  Future<void> _showMusicSettings() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF202020),
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (context, setSheetState) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('استمرار الموسيقى عند إطفاء الشاشة'),
+              subtitle: const Text('عند التفعيل تستمر الأغنية في الخلفية'),
+              value: _backgroundMusicPlayback,
+              onChanged: (value) async {
+                setSheetState(() => _backgroundMusicPlayback = value);
+                await prefs.setBool('backgroundMusicPlayback', value);
+                if (!value) await _player.pause();
+              },
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _restoreMusicFolders() async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      _backgroundMusicPlayback =
+          prefs.getBool('backgroundMusicPlayback') ?? false;
       _folderUris
         ..clear()
         ..addAll(prefs.getStringList('musicFolderUris') ?? <String>[]);
@@ -1736,6 +1810,7 @@ class _MusicLibraryPageState extends State<MusicLibraryPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _player.dispose();
     _tempDirectory?.delete(recursive: true);
     super.dispose();
@@ -1751,6 +1826,11 @@ class _MusicLibraryPageState extends State<MusicLibraryPage> {
         backgroundColor: const Color(0xFF10152B),
         title: const Text('مشغل الموسيقى'),
         actions: [
+          IconButton(
+            onPressed: _showMusicSettings,
+            icon: const Icon(Icons.settings_outlined),
+            tooltip: 'إعدادات الموسيقى',
+          ),
           IconButton(
             onPressed: _pickMusicFolder,
             icon: const Icon(Icons.create_new_folder_outlined),
