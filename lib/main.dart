@@ -574,9 +574,52 @@ class _VideoHomePageState extends State<VideoHomePage>
       return;
     }
 
+    final durationMs = controller.value.duration.inMilliseconds;
+    final target = milliseconds.clamp(0.0, durationMs.toDouble());
     await controller.seekTo(
-      Duration(milliseconds: milliseconds.toInt()),
+      Duration(milliseconds: target.toInt()),
     );
+  }
+
+  Future<void> _seekRelative(Duration offset) async {
+    final controller = _controller;
+    if (controller == null || !controller.value.isInitialized) return;
+    final current = controller.value.position;
+    final duration = controller.value.duration;
+    var target = current + offset;
+    if (target < Duration.zero) target = Duration.zero;
+    if (target > duration) target = duration;
+    await controller.seekTo(target);
+  }
+
+  Offset? _doubleTapPosition;
+  bool _scrubActive = false;
+  double _scrubStartX = 0;
+  double _scrubStartMs = 0;
+
+  void _startBottomScrub(DragStartDetails details, double viewHeight) {
+    _scrubActive = details.localPosition.dy >= viewHeight * 0.72;
+    if (!_scrubActive) return;
+    final controller = _controller;
+    if (controller == null || !controller.value.isInitialized) {
+      _scrubActive = false;
+      return;
+    }
+    _scrubStartX = details.localPosition.dx;
+    _scrubStartMs = controller.value.position.inMilliseconds.toDouble();
+  }
+
+  void _updateBottomScrub(DragUpdateDetails details, double viewWidth) {
+    if (!_scrubActive) return;
+    final controller = _controller;
+    if (controller == null || !controller.value.isInitialized) return;
+    // 100 pixels of horizontal movement equals approximately 5 seconds.
+    final target = _scrubStartMs + (details.localPosition.dx - _scrubStartX) * 50;
+    _seekTo(target);
+  }
+
+  void _endBottomScrub(DragEndDetails details) {
+    _scrubActive = false;
   }
 
   String _formatTime(Duration duration) {
@@ -1213,14 +1256,34 @@ class _VideoHomePageState extends State<VideoHomePage>
 
                         final size = controller.value.size;
 
-                        return GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: _togglePlayback,
-                          onLongPressStart: _startHoldSpeed,
-                          onLongPressMoveUpdate: _updateHoldSpeed,
-                          onLongPressEnd: _endHoldSpeed,
-                          onLongPressCancel: _cancelHoldSpeed,
-                          child: Center(
+                        return LayoutBuilder(
+                          builder: (context, constraints) => GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: _togglePlayback,
+                            onDoubleTapDown: (details) {
+                              _doubleTapPosition = details.localPosition;
+                            },
+                            onDoubleTap: () {
+                              if (_locked || _isPipMode) return;
+                              final point = _doubleTapPosition;
+                              if (point == null) return;
+                              final half = constraints.maxWidth / 2;
+                              if (point.dx >= half) {
+                                _seekRelative(const Duration(seconds: 10));
+                              } else {
+                                _seekRelative(const Duration(seconds: -10));
+                              }
+                            },
+                            onHorizontalDragStart: (details) =>
+                                _startBottomScrub(details, constraints.maxHeight),
+                            onHorizontalDragUpdate: (details) =>
+                                _updateBottomScrub(details, constraints.maxWidth),
+                            onHorizontalDragEnd: _endBottomScrub,
+                            onLongPressStart: _startHoldSpeed,
+                            onLongPressMoveUpdate: _updateHoldSpeed,
+                            onLongPressEnd: _endHoldSpeed,
+                            onLongPressCancel: _cancelHoldSpeed,
+                            child: Center(
                             child: InteractiveViewer(
                               key: ValueKey(index),
                               minScale: 1,
@@ -1243,6 +1306,7 @@ class _VideoHomePageState extends State<VideoHomePage>
                                 ),
                               ),
                             ),
+                          ),
                           ),
                         );
                       },
