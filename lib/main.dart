@@ -9,7 +9,7 @@ import 'package:saf/saf.dart';
 import 'package:screen_brightness/screen_brightness.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:video_player/video_player.dart';
-import 'package:video_thumbnail/video_thumbnail.dart';
+import 'package:get_video_thumbnail/get_video_thumbnail.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
