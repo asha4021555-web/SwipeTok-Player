@@ -8,6 +8,7 @@ import 'package:saf/saf.dart';
 import 'package:screen_brightness/screen_brightness.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:video_player/video_player.dart';
+import 'package:video_thumbnail/video_thumbnail.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -229,6 +230,31 @@ class _VideoHomePageState extends State<VideoHomePage>
     }
   }
 
+  Future<void> _pickAllVideosRoot() async {
+    if (_loading) return;
+    final chooseRoot = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('إضافة فيديوهات الهاتف'),
+        content: const Text(
+          'اختَر مجلد التخزين الداخلي الرئيسي (وليس مجلدًا فرعيًا) ليبحث التطبيق عن الفيديوهات داخل مجلدات الهاتف كلها. إذا كانت لديك بطاقة ذاكرة، أضف مجلدها الرئيسي بشكل منفصل.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('اختيار التخزين'),
+          ),
+        ],
+      ),
+    );
+    if (chooseRoot != true || !mounted) return;
+    await _pickFolder();
+  }
+
   Future<void> _loadFolders(
     List<String> folderUris, {
     bool restoring = false,
@@ -249,6 +275,7 @@ class _VideoHomePageState extends State<VideoHomePage>
           if (folder == null || !folder.isDir) continue;
           validUris.add(folder.uri);
 
+          final folderVideos = <SafDocumentFile>[];
           await for (final entry in _saf.walk(folder.uri)) {
             final file = entry.file;
             if (file.isDir) continue;
@@ -257,8 +284,18 @@ class _VideoHomePageState extends State<VideoHomePage>
                 ? file.name.split('.').last.toLowerCase()
                 : '';
 
-            if (_extensions.contains(extension) &&
-                !foundVideos.any((v) => v.uri == file.uri)) {
+            if (_extensions.contains(extension)) {
+              folderVideos.add(file);
+            }
+          }
+
+          // Keep each selected folder together in a stable path order.
+          folderVideos.sort((a, b) =>
+              Uri.decodeComponent(a.uri).toLowerCase().compareTo(
+                    Uri.decodeComponent(b.uri).toLowerCase(),
+                  ));
+          for (final file in folderVideos) {
+            if (!foundVideos.any((v) => v.uri == file.uri)) {
               foundVideos.add(file);
             }
           }
@@ -744,9 +781,44 @@ class _VideoHomePageState extends State<VideoHomePage>
                 child: ListView.builder(
                   itemCount: _videos.length,
                   itemBuilder: (context, index) => ListTile(
-                    leading: Icon(
-                      index == _currentIndex ? Icons.play_circle_fill : Icons.play_circle_outline,
-                      color: index == _currentIndex ? Colors.greenAccent : Colors.white70,
+                    leading: FutureBuilder<Uint8List?>(
+                      future: VideoThumbnail.thumbnailData(
+                        video: _videos[index].uri,
+                        imageFormat: ImageFormat.JPEG,
+                        maxWidth: 120,
+                        quality: 55,
+                      ),
+                      builder: (context, snapshot) {
+                        if (snapshot.hasData && snapshot.data != null) {
+                          return ClipRRect(
+                            borderRadius: BorderRadius.circular(6),
+                            child: Image.memory(
+                              snapshot.data!,
+                              width: 76,
+                              height: 54,
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, __, ___) => const SizedBox(
+                                width: 76,
+                                height: 54,
+                                child: Icon(Icons.video_file_outlined),
+                              ),
+                            ),
+                          );
+                        }
+                        return SizedBox(
+                          width: 76,
+                          height: 54,
+                          child: Icon(
+                            index == _currentIndex
+                                ? Icons.play_circle_fill
+                                : Icons.video_file_outlined,
+                            color: index == _currentIndex
+                                ? Colors.greenAccent
+                                : Colors.white70,
+                            size: 30,
+                          ),
+                        );
+                      },
                     ),
                     title: Text(
                       _videos[index].name,
@@ -978,6 +1050,18 @@ class _VideoHomePageState extends State<VideoHomePage>
                     onPressed: () {
                       Navigator.pop(sheetContext);
                       _pickFolder();
+                    },
+                  ),
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    icon: const Icon(Icons.video_library_outlined),
+                    label: const Text('إضافة كل فيديوهات الهاتف'),
+                    onPressed: () {
+                      Navigator.pop(sheetContext);
+                      _pickAllVideosRoot();
                     },
                   ),
                 ),
