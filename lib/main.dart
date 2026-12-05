@@ -785,7 +785,6 @@ class _VideoHomePageState extends State<VideoHomePage>
                     leading: FutureBuilder<Uint8List?>(
                       future: VideoThumbnail.thumbnailData(
                         video: _videos[index].uri,
-                        imageFormat: ImageFormat.JPEG,
                         maxWidth: 120,
                         quality: 55,
                       ),
