@@ -1,5 +1,6 @@
 
 name: Swipe Player - Android APK
+# Rebuild on latest main after thumbnail plugin compatibility fix
 
 on:
   workflow_dispatch:
