@@ -550,7 +550,7 @@ class _VideoHomePageState extends State<VideoHomePage>
       );
 
       if (video.asset != null) {
-        final sourceFile = await video.asset!.file;
+        final sourceFile = await video.asset!.originFile;
         if (sourceFile == null || !await sourceFile.exists()) {
           throw Exception('تعذر قراءة ملف الفيديو من مكتبة الهاتف');
         }
