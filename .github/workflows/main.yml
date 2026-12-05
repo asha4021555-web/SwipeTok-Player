@@ -60,6 +60,24 @@ jobs:
           manifest = Path("android/app/src/main/AndroidManifest.xml")
           content = manifest.read_text()
 
+          # MediaStore permissions let the app list every indexed video
+          # across internal storage and removable media without asking
+          # the user to choose a single folder.
+          permissions = [
+              '    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />',
+              '    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />',
+              '    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />',
+              '    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />',
+          ]
+          for permission in permissions:
+              permission_name = permission.split('"')[1]
+              if permission_name not in content:
+                  content = content.replace(
+                      '<application',
+                      permission + '\\n    <application',
+                      1
+                  )
+
           if "android.permission.WRITE_SETTINGS" not in content:
               content = re.sub(
                   r'(<manifest\b[^>]*>)',
