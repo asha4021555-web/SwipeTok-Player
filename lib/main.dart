@@ -9,7 +9,7 @@ import 'package:saf/saf.dart';
 import 'package:screen_brightness/screen_brightness.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:video_player/video_player.dart';
-import 'package:get_video_thumbnail/get_video_thumbnail.dart';
+import 'package:photo_manager/photo_manager.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -30,6 +30,22 @@ class SwipePlayerApp extends StatelessWidget {
   }
 }
 
+class _VideoItem {
+  final SafDocumentFile? document;
+  final AssetEntity? asset;
+
+  const _VideoItem.fromDocument(SafDocumentFile value)
+      : document = value,
+        asset = null;
+
+  const _VideoItem.fromAsset(AssetEntity value)
+      : document = null,
+        asset = value;
+
+  String get uri => asset != null ? 'media:${asset!.id}' : document!.uri;
+  String get name => asset != null ? (asset!.title ?? 'فيديو') : document!.name;
+}
+
 class VideoHomePage extends StatefulWidget {
   const VideoHomePage({super.key});
 
@@ -41,7 +57,7 @@ class _VideoHomePageState extends State<VideoHomePage>
     with WidgetsBindingObserver {
   final Saf _saf = Saf();
   final PageController _pageController = PageController();
-  final List<SafDocumentFile> _videos = [];
+  final List<_VideoItem> _videos = [];
 
   static const MethodChannel _pipChannel =
       MethodChannel('swipe_player/pip');
@@ -65,6 +81,7 @@ class _VideoHomePageState extends State<VideoHomePage>
   bool _isPipMode = false;
   bool _holdSpeedActive = false;
   bool _backgroundVideoPlayback = false;
+  bool _allVideosMode = false;
 
   double _volume = 1.0;
   double _speed = 1.0;
@@ -114,6 +131,7 @@ class _VideoHomePageState extends State<VideoHomePage>
             (_folderUri == null ? <String>[] : <String>[_folderUri!]));
       _lastVideoUri = _prefs!.getString('lastVideoUri');
       _lastVideoName = _prefs!.getString('lastVideoName');
+      _allVideosMode = _prefs!.getBool('allVideosMode') ?? false;
 
       final savedPosition = _prefs!.getDouble('lastPosition') ?? 0;
 
@@ -161,6 +179,12 @@ class _VideoHomePageState extends State<VideoHomePage>
             // Ignore stale or inaccessible grants and keep checking.
           }
         }
+      }
+
+      if (_allVideosMode) {
+        _savedPosition = savedPosition;
+        await _loadAllDeviceVideos(restoring: true);
+        return;
       }
 
       if (candidates.isNotEmpty) {
@@ -217,6 +241,8 @@ class _VideoHomePageState extends State<VideoHomePage>
 
       // Save the grant and its position immediately, even if the folder
       // currently contains no supported videos.
+      _allVideosMode = false;
+      await _prefs?.setBool('allVideosMode', false);
       if (!_folderUris.contains(folder.uri)) {
         _folderUris.add(folder.uri);
       }
@@ -232,28 +258,108 @@ class _VideoHomePageState extends State<VideoHomePage>
   }
 
   Future<void> _pickAllVideosRoot() async {
+    await _loadAllDeviceVideos();
+  }
+
+  Future<void> _loadAllDeviceVideos({bool restoring = false}) async {
     if (_loading) return;
-    final chooseRoot = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('إضافة فيديوهات الهاتف'),
-        content: const Text(
-          'اختَر مجلد التخزين الداخلي الرئيسي (وليس مجلدًا فرعيًا) ليبحث التطبيق عن الفيديوهات داخل مجلدات الهاتف كلها. إذا كانت لديك بطاقة ذاكرة، أضف مجلدها الرئيسي بشكل منفصل.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('إلغاء'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('اختيار التخزين'),
-          ),
-        ],
-      ),
-    );
-    if (chooseRoot != true || !mounted) return;
-    await _pickFolder();
+    if (mounted) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
+
+    try {
+      final permission = await PhotoManager.requestPermissionExtend();
+      if (!permission.hasAccess) {
+        if (!mounted) return;
+        setState(() {
+          _loading = false;
+          _error = 'اسمح للتطبيق بالوصول إلى الفيديوهات من نافذة الصلاحيات حتى يعرض فيديوهات الهاتف كلها.';
+        });
+        return;
+      }
+
+      final paths = await PhotoManager.getAssetPathList(
+        type: RequestType.video,
+        onlyAll: true,
+      );
+      if (paths.isEmpty) {
+        throw Exception('لم يتم العثور على مكتبة فيديوهات في الهاتف.');
+      }
+
+      final allPath = paths.first;
+      final count = await allPath.assetCountAsync;
+      final assets = <AssetEntity>[];
+      const pageSize = 200;
+      for (var page = 0; page * pageSize < count; page++) {
+        final batch = await allPath.getAssetListPaged(page: page, size: pageSize);
+        if (batch.isEmpty) break;
+        assets.addAll(batch);
+      }
+
+      assets.sort((a, b) {
+        final folderCompare = (a.relativePath ?? '').toLowerCase()
+            .compareTo((b.relativePath ?? '').toLowerCase());
+        if (folderCompare != 0) return folderCompare;
+        return (a.title ?? '').toLowerCase().compareTo((b.title ?? '').toLowerCase());
+      });
+
+      if (!mounted) return;
+      await _disposeCurrentVideo();
+      _allVideosMode = true;
+      await _prefs?.setBool('allVideosMode', true);
+      _videos
+        ..clear()
+        ..addAll(assets.map(_VideoItem.fromAsset));
+
+      if (_videos.isEmpty) {
+        _currentIndex = 0;
+        _lastVideoUri = null;
+        _lastVideoName = null;
+        _savedPosition = 0;
+        await _prefs?.remove('lastVideoUri');
+        await _prefs?.remove('lastVideoName');
+        await _prefs?.setDouble('lastPosition', 0);
+        setState(() {
+          _loading = false;
+          _error = 'لم يتم العثور على فيديوهات في الهاتف.';
+        });
+        return;
+      }
+
+      var startIndex = 0;
+      if (restoring && _lastVideoUri != null) {
+        final restored = _videos.indexWhere((v) => v.uri == _lastVideoUri);
+        if (restored >= 0) {
+          startIndex = restored;
+          _showResumePrompt = _savedPosition > 0;
+        }
+      } else if (!restoring) {
+        _savedPosition = 0;
+        _lastVideoUri = null;
+        _lastVideoName = null;
+        await _prefs?.remove('lastVideoUri');
+        await _prefs?.remove('lastVideoName');
+        await _prefs?.setDouble('lastPosition', 0);
+      }
+
+      setState(() {
+        _currentIndex = startIndex;
+        _loading = false;
+        _error = null;
+      });
+      await WidgetsBinding.instance.endOfFrame;
+      if (mounted && _pageController.hasClients) _pageController.jumpToPage(startIndex);
+      await _openVideo(startIndex);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = 'تعذر جلب فيديوهات الهاتف: $e';
+      });
+    }
   }
 
   Future<void> _loadFolders(
@@ -266,7 +372,7 @@ class _VideoHomePageState extends State<VideoHomePage>
     });
 
     try {
-      final foundVideos = <SafDocumentFile>[];
+      final foundVideos = <_VideoItem>[];
       final validUris = <String>[];
 
       // Walk folders in the exact order they were first selected.
@@ -297,7 +403,7 @@ class _VideoHomePageState extends State<VideoHomePage>
                   ));
           for (final file in folderVideos) {
             if (!foundVideos.any((v) => v.uri == file.uri)) {
-              foundVideos.add(file);
+              foundVideos.add(_VideoItem.fromDocument(file));
             }
           }
         } catch (_) {
@@ -307,6 +413,8 @@ class _VideoHomePageState extends State<VideoHomePage>
 
       if (!mounted) return;
 
+      _allVideosMode = false;
+      await _prefs?.setBool('allVideosMode', false);
       _folderUris
         ..clear()
         ..addAll(validUris);
@@ -441,7 +549,15 @@ class _VideoHomePageState extends State<VideoHomePage>
         '${_tempDirectory!.path}/${index}_$safeName',
       );
 
-      await _saf.copyToLocalFile(video.uri, localFile.path);
+      if (video.asset != null) {
+        final sourceFile = await video.asset!.file;
+        if (sourceFile == null || !await sourceFile.exists()) {
+          throw Exception('تعذر قراءة ملف الفيديو من مكتبة الهاتف');
+        }
+        await sourceFile.copy(localFile.path);
+      } else {
+        await _saf.copyToLocalFile(video.document!.uri, localFile.path);
+      }
 
       if (!mounted || request != _openRequest) {
         if (await localFile.exists()) {
@@ -783,11 +899,14 @@ class _VideoHomePageState extends State<VideoHomePage>
                   itemCount: _videos.length,
                   itemBuilder: (context, index) => ListTile(
                     leading: FutureBuilder<Uint8List?>(
-                      future: VideoThumbnail.thumbnailData(
-                        video: _videos[index].uri,
-                        maxWidth: 120,
-                        quality: 55,
-                      ),
+                      future: _videos[index].asset != null
+                          ? _videos[index].asset!.thumbnailData
+                          : _saf.thumbnail(
+                              _videos[index].document!.uri,
+                              160,
+                              100,
+                              75,
+                            ),
                       builder: (context, snapshot) {
                         if (snapshot.hasData && snapshot.data != null) {
                           return ClipRRect(
