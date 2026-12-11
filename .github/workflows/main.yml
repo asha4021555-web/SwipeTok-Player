@@ -300,9 +300,9 @@ jobs:
 
           content = gradle.read_text()
           if gradle.suffix == ".kts":
-              imports = "import java.io.FileInputStream\\nimport java.util.Properties\\n"
+              imports = "import java.io.FileInputStream\nimport java.util.Properties\n"
               content = imports + content
-              plugin_end = re.search(r"(?s)plugins\\s*\\{.*?\\n\\}", content)
+              plugin_end = re.search(r"(?s)plugins\s*\{.*?\n\}", content)
               if not plugin_end:
                   raise SystemExit("Could not locate plugins block in Gradle Kotlin file")
               props = '''
@@ -311,8 +311,8 @@ jobs:
           signingProperties.load(FileInputStream(signingPropertiesFile))
 
           '''
-              content = content[:plugin_end.end()] + "\\n" + props + content[plugin_end.end():]
-              android_match = re.search(r"android\\s*\\{", content)
+              content = content[:plugin_end.end()] + "\n" + props + content[plugin_end.end():]
+              android_match = re.search(r"android\s*\{", content)
               if not android_match:
                   raise SystemExit("Could not locate android block")
               signing = '''
@@ -326,16 +326,16 @@ jobs:
               }
 
           '''
-              content = content[:android_match.end()] + "\\n" + signing + content[android_match.end():]
-              release_match = re.search(r"buildTypes\\s*\\{\\s*release\\s*\\{", content)
+              content = content[:android_match.end()] + "\n" + signing + content[android_match.end():]
+              release_match = re.search(r"buildTypes\s*\{\s*release\s*\{", content)
               if not release_match:
                   raise SystemExit("Could not locate release build type")
               insert_at = release_match.end()
-              content = content[:insert_at] + '\\n        signingConfig = signingConfigs.getByName("release")' + content[insert_at:]
+              content = content[:insert_at] + '\n        signingConfig = signingConfigs.getByName("release")' + content[insert_at:]
           else:
-              imports = "def signingProperties = new Properties()\\ndef signingPropertiesFile = rootProject.file('key.properties')\\nsigningProperties.load(new FileInputStream(signingPropertiesFile))\\n"
+              imports = "def signingProperties = new Properties()\ndef signingPropertiesFile = rootProject.file('key.properties')\nsigningProperties.load(new FileInputStream(signingPropertiesFile))\n"
               content = imports + content
-              android_match = re.search(r"android\\s*\\{", content)
+              android_match = re.search(r"android\s*\{", content)
               if not android_match:
                   raise SystemExit("Could not locate android block")
               signing = '''
@@ -349,12 +349,12 @@ jobs:
               }
 
           '''
-              content = content[:android_match.end()] + "\\n" + signing + content[android_match.end():]
-              release_match = re.search(r"buildTypes\\s*\\{\\s*release\\s*\\{", content)
+              content = content[:android_match.end()] + "\n" + signing + content[android_match.end():]
+              release_match = re.search(r"buildTypes\s*\{\s*release\s*\{", content)
               if not release_match:
                   raise SystemExit("Could not locate release build type")
               insert_at = release_match.end()
-              content = content[:insert_at] + "\\n            signingConfig signingConfigs.release" + content[insert_at:]
+              content = content[:insert_at] + "\n            signingConfig signingConfigs.release" + content[insert_at:]
 
           gradle.write_text(content)
           print("Permanent release signing configured.")
