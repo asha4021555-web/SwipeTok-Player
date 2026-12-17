@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:saf/saf.dart';
@@ -1194,6 +1195,7 @@ class _VideoHomePageState extends State<VideoHomePage>
 
   Future<void> _openSettings() async {
     if (_locked || _isPipMode) return;
+    final packageInfo = await PackageInfo.fromPlatform();
 
     await showModalBottomSheet(
       context: context,
@@ -1383,6 +1385,13 @@ class _VideoHomePageState extends State<VideoHomePage>
                       'قفل الأطفال: اضغط علامة القفل أثناء المشاهدة. '
                       'لفكه اضغط عليها باستمرار لمدة 3 ثوانٍ.',
                       style: TextStyle(color: Colors.white70),
+                    ),
+                    heading('حول التطبيق'),
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.info_outline),
+                      title: const Text('Swipe Player'),
+                      subtitle: Text('الإصدار ${packageInfo.version}'),
                     ),
                     const SizedBox(height: 18),
                   ],
