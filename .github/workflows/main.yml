@@ -289,29 +289,27 @@ jobs:
           if gradle is None:
               raise SystemExit("Android app Gradle file was not found")
           content = gradle.read_text()
-          if "key.properties" in content or "signingConfigs" in content:
-              raise SystemExit("Signing configuration already exists; refusing to duplicate it")
           if gradle.suffix == ".kts":
               if "import java.util.Properties" not in content:
                   content = "import java.util.Properties\\n" + content
               block = """
           
-          val signingProps = Properties().apply {
+          val signingProps = java.util.Properties().apply {
               load(rootProject.file("key.properties").inputStream())
           }
           
           android {
               signingConfigs {
-                  create("release") {
+                  create("permanentRelease") {
                       keyAlias = signingProps.getProperty("keyAlias")
                       keyPassword = signingProps.getProperty("keyPassword")
                       storePassword = signingProps.getProperty("storePassword")
-                      storeFile = file("../upload-keystore.jks")
+                      storeFile = rootProject.file("upload-keystore.jks")
                   }
               }
               buildTypes {
                   getByName("release") {
-                      signingConfig = signingConfigs.getByName("release")
+                      signingConfig = signingConfigs.getByName("permanentRelease")
                   }
               }
           }
@@ -319,21 +317,21 @@ jobs:
           else:
               block = """
           
-          def signingProps = new Properties()
-          signingProps.load(rootProject.file('key.properties').newInputStream())
+          def permanentSigningProps = new java.util.Properties()
+          permanentSigningProps.load(rootProject.file('key.properties').newInputStream())
           
           android {
               signingConfigs {
-                  release {
-                      keyAlias signingProps['keyAlias']
-                      keyPassword signingProps['keyPassword']
-                      storePassword signingProps['storePassword']
-                      storeFile file('../upload-keystore.jks')
+                  permanentRelease {
+                      keyAlias permanentSigningProps['keyAlias']
+                      keyPassword permanentSigningProps['keyPassword']
+                      storePassword permanentSigningProps['storePassword']
+                      storeFile rootProject.file('upload-keystore.jks')
                   }
               }
               buildTypes {
                   release {
-                      signingConfig signingConfigs.release
+                      signingConfig signingConfigs.permanentRelease
                   }
               }
           }
