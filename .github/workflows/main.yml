@@ -294,7 +294,7 @@ jobs:
                   content = "import java.util.Properties\n" + content
               block = """
           
-          val signingProps = java.util.Properties().apply {
+          val signingProps = Properties().apply {
               load(rootProject.file("key.properties").inputStream())
           }
           
