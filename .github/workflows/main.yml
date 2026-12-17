@@ -291,7 +291,7 @@ jobs:
           content = gradle.read_text()
           if gradle.suffix == ".kts":
               if "import java.util.Properties" not in content:
-                  content = "import java.util.Properties\\n" + content
+                  content = "import java.util.Properties\n" + content
               block = """
           
           val signingProps = java.util.Properties().apply {
