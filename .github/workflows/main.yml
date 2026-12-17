@@ -268,96 +268,78 @@ jobs:
 
       - name: Configure permanent Android release signing
         env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_SIGNING_BUNDLE: ${{ secrets.ANDROID_SIGNING_BUNDLE }}
         run: |
           set -euo pipefail
-          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
-            if [ -z "${!name}" ]; then
-              echo "::error::Missing GitHub Actions secret: $name"
-              exit 1
-            fi
-          done
-          KEYSTORE_PATH="$RUNNER_TEMP/swipe-player-release.jks"
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
-          cat > android/key.properties <<EOF
-          storePassword=$ANDROID_KEYSTORE_PASSWORD
-          keyPassword=$ANDROID_KEY_PASSWORD
-          keyAlias=$ANDROID_KEY_ALIAS
-          storeFile=$KEYSTORE_PATH
-          EOF
+          if [ -z "${ANDROID_SIGNING_BUNDLE:-}" ]; then
+            echo "::error::Missing GitHub Actions secret: ANDROID_SIGNING_BUNDLE"
+            exit 1
+          fi
+          printf '%s' "$ANDROID_SIGNING_BUNDLE" | base64 --decode > "$RUNNER_TEMP/swipe-signing.zip"
+          mkdir -p "$RUNNER_TEMP/swipe-signing"
+          unzip -q "$RUNNER_TEMP/swipe-signing.zip" -d "$RUNNER_TEMP/swipe-signing"
+          test -s "$RUNNER_TEMP/swipe-signing/upload-keystore.jks"
+          test -s "$RUNNER_TEMP/swipe-signing/signing.properties"
+          cp "$RUNNER_TEMP/swipe-signing/upload-keystore.jks" android/upload-keystore.jks
+          cp "$RUNNER_TEMP/swipe-signing/signing.properties" android/key.properties
           python3 - <<'PY'
           from pathlib import Path
-          import re
-
-          groovy = Path("android/app/build.gradle")
-          kotlin = Path("android/app/build.gradle.kts")
-          gradle = kotlin if kotlin.exists() else groovy
-          if not gradle.exists():
-              raise SystemExit("Android app Gradle file was not generated")
-
+          candidates = [Path("android/app/build.gradle.kts"), Path("android/app/build.gradle")]
+          gradle = next((p for p in candidates if p.exists()), None)
+          if gradle is None:
+              raise SystemExit("Android app Gradle file was not found")
           content = gradle.read_text()
+          if "key.properties" in content or "signingConfigs" in content:
+              raise SystemExit("Signing configuration already exists; refusing to duplicate it")
           if gradle.suffix == ".kts":
-              imports = "import java.io.FileInputStream\nimport java.util.Properties\n"
-              content = imports + content
-              plugin_end = re.search(r"(?s)plugins\s*\{.*?\n\}", content)
-              if not plugin_end:
-                  raise SystemExit("Could not locate plugins block in Gradle Kotlin file")
-              props = '''
-          val signingProperties = Properties()
-          val signingPropertiesFile = rootProject.file("key.properties")
-          signingProperties.load(FileInputStream(signingPropertiesFile))
-
-          '''
-              content = content[:plugin_end.end()] + "\n" + props + content[plugin_end.end():]
-              android_match = re.search(r"android\s*\{", content)
-              if not android_match:
-                  raise SystemExit("Could not locate android block")
-              signing = '''
+              if "import java.util.Properties" not in content:
+                  content = "import java.util.Properties\\n" + content
+              block = """
+          
+          val signingProps = Properties().apply {
+              load(rootProject.file("key.properties").inputStream())
+          }
+          
+          android {
               signingConfigs {
                   create("release") {
-                      keyAlias = signingProperties["keyAlias"] as String
-                      keyPassword = signingProperties["keyPassword"] as String
-                      storeFile = file(signingProperties["storeFile"] as String)
-                      storePassword = signingProperties["storePassword"] as String
+                      keyAlias = signingProps.getProperty("keyAlias")
+                      keyPassword = signingProps.getProperty("keyPassword")
+                      storePassword = signingProps.getProperty("storePassword")
+                      storeFile = file("../upload-keystore.jks")
                   }
               }
-
-          '''
-              content = content[:android_match.end()] + "\n" + signing + content[android_match.end():]
-              release_match = re.search(r"buildTypes\s*\{\s*release\s*\{", content)
-              if not release_match:
-                  raise SystemExit("Could not locate release build type")
-              insert_at = release_match.end()
-              content = content[:insert_at] + '\n        signingConfig = signingConfigs.getByName("release")' + content[insert_at:]
+              buildTypes {
+                  getByName("release") {
+                      signingConfig = signingConfigs.getByName("release")
+                  }
+              }
+          }
+          """
           else:
-              imports = "def signingProperties = new Properties()\ndef signingPropertiesFile = rootProject.file('key.properties')\nsigningProperties.load(new FileInputStream(signingPropertiesFile))\n"
-              content = imports + content
-              android_match = re.search(r"android\s*\{", content)
-              if not android_match:
-                  raise SystemExit("Could not locate android block")
-              signing = '''
+              block = """
+          
+          def signingProps = new Properties()
+          signingProps.load(rootProject.file('key.properties').newInputStream())
+          
+          android {
               signingConfigs {
                   release {
-                      keyAlias signingProperties['keyAlias']
-                      keyPassword signingProperties['keyPassword']
-                      storeFile file(signingProperties['storeFile'])
-                      storePassword signingProperties['storePassword']
+                      keyAlias signingProps['keyAlias']
+                      keyPassword signingProps['keyPassword']
+                      storePassword signingProps['storePassword']
+                      storeFile file('../upload-keystore.jks')
                   }
               }
-
-          '''
-              content = content[:android_match.end()] + "\n" + signing + content[android_match.end():]
-              release_match = re.search(r"buildTypes\s*\{\s*release\s*\{", content)
-              if not release_match:
-                  raise SystemExit("Could not locate release build type")
-              insert_at = release_match.end()
-              content = content[:insert_at] + "\n            signingConfig signingConfigs.release" + content[insert_at:]
-
-          gradle.write_text(content)
-          print("Permanent release signing configured.")
+              buildTypes {
+                  release {
+                      signingConfig signingConfigs.release
+                  }
+              }
+          }
+          """
+          gradle.write_text(content + block)
+          print("Permanent release signing configured from the Noor-style signing bundle.")
           PY
 
       - name: Build Universal Release APK (32-bit and 64-bit ARM)
